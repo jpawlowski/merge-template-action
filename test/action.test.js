@@ -57,6 +57,7 @@ test("a dry run reports every decision against a real template", async () => {
     template,
     base,
     "replacements-file": "names.json",
+    "dry-run": "true",
   });
   assert.equal(status, 0, log);
   const kinds = Object.fromEntries(JSON.parse(outputs.changes).map(({ path, kind }) => [path, kind]));
@@ -75,18 +76,18 @@ test("a dry run reports every decision against a real template", async () => {
   assert.equal(git(project, "status", "--porcelain"), "", "a dry run changes nothing");
 });
 
-test("only dry runs for now, and a base the template lacks stops the run", async () => {
+test("a real run needs a token, and a base the template lacks stops the run", async () => {
   const template = repository("template-2");
   commit(template, { "a.md": "a\n" });
   const project = repository("project-2");
   commit(project, { "a.md": "a, ours\n" });
 
-  const wet = await action(project, { template, base: "HEAD", "dry-run": "false" });
+  const wet = await action(project, { template, base: git(template, "rev-parse", "HEAD") });
   assert.equal(wet.status, 1);
-  assert.match(wet.log, /only does dry runs/);
+  assert.match(wet.log, /github-token and GITHUB_REPOSITORY are required/);
 
   for (const base of ["0".repeat(40), "HEAD"]) {
-    const missing = await action(project, { template, base });
+    const missing = await action(project, { template, base, "dry-run": "true" });
     assert.equal(missing.status, 1);
     assert.match(missing.log, /is not a commit of the template/);
   }
@@ -99,7 +100,7 @@ test("without a base input, the record names it, and neither side's record is me
   const project = repository("project-3");
   commit(project, { "a.md": "a\n", ".templatesync.json": JSON.stringify({ commit: first }) });
 
-  const { status, outputs, log } = await action(project, { template });
+  const { status, outputs, log } = await action(project, { template, "dry-run": "true" });
   assert.equal(status, 0, log);
   assert.equal(outputs.base, first);
   assert.equal(outputs["base-source"], "the record");

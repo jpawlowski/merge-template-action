@@ -25,8 +25,8 @@ inputs:
     default: .templatesync.json
   github-token:
     description: >-
-      Token that reads this repository's pull requests, to find the last merged actions-template-sync pull request
-      while there is no record
+      Token that pushes the branch and opens the pull request (contents: write, pull-requests: write). It also reads
+      the pull requests to find the last merged one of actions-template-sync while there is no record.
     default: ${{ github.token }}
   ignore-file:
     description: >-
@@ -38,9 +38,25 @@ inputs:
       JSON file with the names to replace in the template's files before merging:
       {"pairs": [["TemplateName", "YourName"]], "verbatim": ["pathspec of files left as they are"]}
     default: ""
+  hold:
+    description: >-
+      Paths this run must not change, one pathspec per line, such as .github/workflows/ where the token may not
+      change workflows. They are recorded with their old base and offered again by a run without them.
+    default: ""
+  branch:
+    description: >-
+      Branch the merge is pushed to. The action rebuilds it on every run until someone pushes a commit of their own
+      to it.
+    default: chore/template-sync
+  title:
+    description: Title of the pull request and subject of its commit
+    default: "chore: merge template updates"
+  labels:
+    description: Comma-separated labels for a new pull request
+    default: template-sync
   dry-run:
-    description: List what the merge would do and change nothing. This version only does dry runs.
-    default: "true"
+    description: List what the merge would do in the job summary and change nothing
+    default: "false"
 
 outputs:
   changes:
@@ -55,6 +71,12 @@ outputs:
     description: The template commit both sides were compared with
   base-source:
     description: Where the base came from, such as the record or a pull request
+  pull-request-state:
+    description: created, updated, kept (commits were pushed to the branch by hand) or declined (closed before)
+  pull-request-number:
+    description: Number of the pull request, where there is one
+  pull-request-url:
+    description: Address of the pull request, where there is one
 
 runs:
   using: node24

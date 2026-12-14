@@ -28,8 +28,8 @@ export function createGit(cwd) {
 
   return {
     /** Fetch one branch of url into ref, with its whole history, and return the commit it points at. */
-    fetch(url, branch, ref) {
-      run(["fetch", "--quiet", "--no-tags", url, `+refs/heads/${branch}:${ref}`]);
+    fetch(url, branch, ref, env) {
+      run(["fetch", "--quiet", "--no-tags", url, `+refs/heads/${branch}:${ref}`], { env });
       return this.commit(ref);
     },
 
@@ -85,6 +85,79 @@ export function createGit(cwd) {
     show(rev, path) {
       const result = run(["cat-file", "blob", `${rev}:${path}`], { allow: [0, 128] });
       return result.status === 0 ? result.stdout : null;
+    },
+
+    /** Store data as a blob and return its id. */
+    hashObject(data) {
+      return run(["hash-object", "-w", "--stdin"], { input: data }).stdout.toString().trim();
+    },
+
+    /**
+     * The tree of parent with entries applied, built in a throwaway index so the working tree stays as it is.
+     * entries is [{ path, mode, oid }], with oid null to remove the path.
+     */
+    buildTree(parent, entries) {
+      const folder = mkdtempSync(join(tmpdir(), "merge-template-"));
+      try {
+        const env = { GIT_INDEX_FILE: join(folder, "index") };
+        run(["read-tree", parent], { env });
+        const lines = entries.map(({ path, mode, oid }) =>
+          oid ? `${mode} ${oid}\t${path}\0` : `0 ${"0".repeat(40)}\t${path}\0`,
+        );
+        run(["update-index", "-z", "--index-info"], { env, input: lines.join("") });
+        return text(["write-tree"], { env }).trim();
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+
+    /** A commit of tree on parent, by identity { name, email }; returns its id. */
+    commitTree(tree, parent, message, { name, email }) {
+      const env = {
+        GIT_AUTHOR_NAME: name,
+        GIT_AUTHOR_EMAIL: email,
+        GIT_COMMITTER_NAME: name,
+        GIT_COMMITTER_EMAIL: email,
+      };
+      return text(["commit-tree", tree, "-p", parent, "-F", "-"], { env, input: message }).trim();
+    },
+
+    /** The name of the checked-out branch, or null where HEAD is detached. */
+    currentBranch() {
+      const result = run(["symbolic-ref", "--quiet", "--short", "HEAD"], { allow: [0, 1] });
+      return result.status === 0 ? result.stdout.toString().trim() : null;
+    },
+
+    /** The commit message of rev. */
+    message(rev) {
+      return text(["log", "-1", "--format=%B", rev]);
+    },
+
+    /** The first parent of rev, or null for a root commit. */
+    parent(rev) {
+      return this.commit(`${rev}^`);
+    },
+
+    /** The commit a branch of url points at, or null where it has none. env carries the credentials. */
+    remoteBranch(url, branch, env) {
+      const line = text(["ls-remote", "--heads", url, `refs/heads/${branch}`], { env }).split("\n")[0];
+      return line ? line.split("\t")[0] : null;
+    },
+
+    /** Point branch of url at commit, provided it still points at expected (null: does not exist yet). */
+    push(url, commit, branch, expected, env) {
+      run(
+        [
+          "push",
+          "--quiet",
+          `--force-with-lease=refs/heads/${branch}:${expected ?? ""}`,
+          url,
+          `${commit}:refs/heads/${branch}`,
+        ],
+        {
+          env,
+        },
+      );
     },
 
     /** The content of a blob. */
