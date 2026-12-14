@@ -109,8 +109,25 @@ export async function publish(git, client, options) {
     }
     return { state: "updated", pull };
   }
-  const pull = await client.post(pulls, { title, head: branch, base: baseBranch, body: text, draft });
-  if (labels.length) await client.post(`${api}/repos/${repository}/issues/${pull.number}/labels`, { labels });
+  const create = (asDraft) => client.post(pulls, { title, head: branch, base: baseBranch, body: text, draft: asDraft });
+  const warnings = [];
+  let pull;
+  try {
+    pull = await create(draft);
+  } catch (error) {
+    // GitHub refuses drafts in a private repository on the Free plan with 422.
+    if (!draft || error.status !== 422) throw error;
+    warnings.push(`drafts are not available here (${error.message}); opened a ready pull request`);
+    pull = await create(false);
+  }
+  if (draft && !pull.draft && !warnings.length) warnings.push("the forge opened a ready pull request, not a draft");
+  if (labels.length) {
+    await client
+      .post(`${api}/repos/${repository}/issues/${pull.number}/labels`, { labels })
+      .catch((error) => warnings.push(`labels not set: ${error.message}`));
+  }
+  if (draft && warnings.length) warnings[0] = `#${pull.number} has conflicts but is ready for review: ${warnings[0]}`;
+  if (warnings.length) return { state: "created", pull, warning: warnings.join("; ") };
   return { state: "created", pull };
 }
 

@@ -16,7 +16,7 @@ const OPEN = { number: 5, draft: false, node_id: "PR_5", html_url: "https://exam
  * A fake API that, like some forges, ignores the head filter: open and closed are every pull request it lists.
  * calls is what was asked of it.
  */
-function fakeApi({ open = [], closed = [], comments = [], graphql = {} } = {}) {
+function fakeApi({ open = [], closed = [], comments = [], graphql = {}, refuseDraft = false, dropDraft = false } = {}) {
   const calls = [];
   const openPulls = [open].flat();
   const client = {
@@ -33,8 +33,11 @@ function fakeApi({ open = [], closed = [], comments = [], graphql = {} } = {}) {
     },
     post: async (url, body) => {
       calls.push(["POST", url, body]);
-      if (url.endsWith("/pulls"))
-        return { number: 5, html_url: "https://example.org/pull/5", node_id: "PR_5", ...body };
+      if (url.endsWith("/pulls")) {
+        if (refuseDraft && body.draft) throw Object.assign(new Error("422 drafts unavailable"), { status: 422 });
+        const pull = { number: 5, html_url: "https://example.org/pull/5", node_id: "PR_5", ...body };
+        return dropDraft ? { ...pull, draft: false } : pull;
+      }
       if (url.endsWith("/graphql")) return graphql;
       return {};
     },
@@ -235,4 +238,15 @@ test("a refused draft conversion is a warning", async () => {
   const { status, log } = await action(s, api);
   assert.equal(status, 0, log);
   assert.match(log, /::warning [^\n]*#5 has conflicts but stays ready: not allowed/);
+});
+
+test("where drafts are refused or dropped, a ready pull request opens with a warning", async () => {
+  for (const option of ["refuseDraft", "dropDraft"]) {
+    const s = setup(`nodraft-${option}`, { "b.md": "one\ntwo\nthree, ours\n" });
+    const api = fakeApi({ [option]: true });
+    const { status, outputs, log } = await action(s, api);
+    assert.equal(status, 0, log);
+    assert.equal(outputs["pull-request-state"], "created");
+    assert.match(log, /::warning [^\n]*#5 has conflicts but is ready for review/);
+  }
 });
