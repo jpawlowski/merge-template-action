@@ -81,18 +81,23 @@ export function pathspecs(text) {
     .filter(Boolean);
 }
 
+/** Replace old names with new ones in a text; the longest old name goes first, so none is replaced inside another. */
+export function createReplacer(pairs) {
+  const ordered = [...pairs].filter(([old, now]) => old && old !== now).sort((a, b) => b[0].length - a[0].length);
+  return (text) => ordered.reduce((result, [old, now]) => result.replaceAll(old, now), text);
+}
+
 /**
- * Replace the template's names with this repository's. pairs is [[old, new], ...]; the longest old name goes first,
- * so that no name is replaced inside a longer one. Paths in verbatim, binary files and symlinks stay as they are.
+ * Replace the template's names with this repository's in a file's content. pairs is [[old, new], ...]. Paths in
+ * verbatim, binary files and symlinks stay as they are.
  */
 export function createRenderer(pairs, verbatim = new Set()) {
-  const ordered = [...pairs].filter(([old, now]) => old && old !== now).sort((a, b) => b[0].length - a[0].length);
+  const replace = createReplacer(pairs);
   return (path, file) => {
     const text = textOf(file);
-    if (text === null || verbatim.has(path) || ordered.length === 0) return file;
-    let rendered = text;
-    for (const [old, now] of ordered) rendered = rendered.replaceAll(old, now);
-    return { mode: file.mode, data: Buffer.from(rendered, "utf8") };
+    if (text === null || verbatim.has(path)) return file;
+    const rendered = replace(text);
+    return rendered === text ? file : { mode: file.mode, data: Buffer.from(rendered, "utf8") };
   };
 }
 
@@ -103,18 +108,29 @@ export function createRenderer(pairs, verbatim = new Set()) {
  * pathspecs this run must not change; their changes are marked held.
  */
 export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, held = {}, hold = [] }) {
+  const replace = createReplacer(replacements.pairs ?? []);
+  const templateRevs = [theirs, base, ...Object.values(held)];
+  const verbatim = new Set(templateRevs.flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
+  // The template's paths carry its names too, as a directory named after it does; a verbatim path keeps its name.
+  const rename = (rev) => (path) => (rev === ours || verbatim.has(path) ? path : replace(path));
+  const matching = (rev, specs) => git.matching(rev, specs).map(rename(rev));
   const trees = new Map();
-  const tree = (rev) => trees.get(rev) ?? trees.set(rev, git.tree(rev)).get(rev);
+  const tree = (rev) => {
+    if (!trees.has(rev)) {
+      const named = rename(rev);
+      trees.set(rev, new Map([...git.tree(rev)].map(([path, entry]) => [named(path), entry])));
+    }
+    return trees.get(rev);
+  };
   const baseOf = new Map();
   for (const [spec, commit] of Object.entries(held)) {
-    for (const path of [ours, commit, theirs].flatMap((rev) => git.matching(rev, [spec]))) {
+    for (const path of [ours, commit, theirs].flatMap((rev) => matching(rev, [spec]))) {
       if (!baseOf.has(path)) baseOf.set(path, commit);
     }
   }
   const bases = [base, ...new Set(baseOf.values())];
-  const skipped = new Set([ours, theirs, ...bases].flatMap((rev) => git.matching(rev, ignore)));
-  const verbatim = new Set([theirs, ...bases].flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
-  const heldBack = new Set([ours, theirs, base].flatMap((rev) => git.matching(rev, hold)));
+  const skipped = new Set([ours, theirs, ...bases].flatMap((rev) => matching(rev, ignore)));
+  const heldBack = new Set([ours, theirs, base].flatMap((rev) => matching(rev, hold)));
   const render = createRenderer(replacements.pairs ?? [], verbatim);
   const revs = [ours, theirs, ...bases];
   const paths = new Set(revs.flatMap((rev) => [...tree(rev).keys()]));

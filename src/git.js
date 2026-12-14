@@ -133,6 +133,12 @@ export function createGit(cwd) {
       return text(["log", "-1", "--format=%B", rev]);
     },
 
+    /** The author's and the committer's email of rev. */
+    emails(rev) {
+      const [author, committer] = text(["log", "-1", "--format=%ae%n%ce", rev]).split("\n");
+      return { author, committer };
+    },
+
     /** The first parent of rev, or null for a root commit. */
     parent(rev) {
       return this.commit(`${rev}^`);

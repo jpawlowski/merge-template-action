@@ -9,30 +9,38 @@ import { commit, git, readOutputs, repository } from "./repo.js";
 
 const API = "https://api.example.org";
 
-/** A fake API: pulls holds the pull requests it knows, calls what was asked of it. */
-function fakeApi({ open = null, closed = [], comments = [] } = {}) {
+const SYNC_HEAD = { ref: "chore/template-sync", repo: { full_name: "me/project" } };
+const OPEN = { number: 5, draft: false, node_id: "PR_5", html_url: "https://example.org/pull/5", head: SYNC_HEAD };
+
+/**
+ * A fake API that, like some forges, ignores the head filter: open and closed are every pull request it lists.
+ * calls is what was asked of it.
+ */
+function fakeApi({ open = [], closed = [], comments = [], graphql = {} } = {}) {
   const calls = [];
+  const openPulls = [open].flat();
   const client = {
     get: async (url) => {
       calls.push(["GET", url]);
-      if (url.includes("state=open")) return open ? [open] : [];
       if (url.includes("state=closed")) return closed;
       throw new Error(`unexpected GET ${url}`);
     },
     pages: async (url) => {
       calls.push(["GET", url]);
       if (url.includes("/comments")) return comments;
+      if (url.includes("state=open")) return openPulls;
       return [];
     },
     post: async (url, body) => {
       calls.push(["POST", url, body]);
       if (url.endsWith("/pulls"))
         return { number: 5, html_url: "https://example.org/pull/5", node_id: "PR_5", ...body };
+      if (url.endsWith("/graphql")) return graphql;
       return {};
     },
     patch: async (url, body) => {
       calls.push(["PATCH", url, body]);
-      return { ...open, ...body };
+      return { ...openPulls.find((pull) => url.endsWith(`/${pull.number}`)), ...body };
     },
   };
   return { calls, make: () => client };
@@ -108,7 +116,7 @@ test("a second run with nothing new keeps the branch and updates the pull reques
   const s = setup("again");
   await action(s, fakeApi());
   const before = branchHead(s);
-  const api = fakeApi({ open: { number: 5, draft: false, node_id: "PR_5", html_url: "https://example.org/pull/5" } });
+  const api = fakeApi({ open: OPEN });
   const { status, outputs, log } = await action(s, api);
   assert.equal(status, 0, log);
   assert.equal(outputs["pull-request-state"], "updated");
@@ -125,7 +133,7 @@ test("a branch with someone's own commit stays, and the pull request hears of th
   const fix = commit(clone, { "b.md": "fixed by hand\n" });
   git(clone, "push", "--quiet", s.remote, `${fix}:refs/heads/chore/template-sync`);
 
-  const open = { number: 5, draft: false, node_id: "PR_5", html_url: "https://example.org/pull/5" };
+  const open = OPEN;
   const api = fakeApi({ open });
   const { outputs } = await action(s, api);
   assert.equal(outputs["pull-request-state"], "kept");
@@ -140,7 +148,9 @@ test("a branch with someone's own commit stays, and the pull request hears of th
 
 test("a template commit a closed pull request offered is not offered again", async () => {
   const s = setup("declined");
-  const closed = [{ merged_at: null, body: `x <!-- merge-template-action template-commit=${s.theirs} -->` }];
+  const closed = [
+    { merged_at: null, head: SYNC_HEAD, body: `x <!-- merge-template-action template-commit=${s.theirs} -->` },
+  ];
   const api = fakeApi({ closed });
   const { outputs } = await action(s, api);
   assert.equal(outputs["pull-request-state"], "declined");
@@ -155,8 +165,7 @@ test("a conflict opens a draft, and an open pull request becomes one", async () 
   assert.equal(api.calls.find(([, url]) => url.endsWith("/pulls"))[2].draft, true);
   assert.match(show(s, "b.md"), /^<<<<<<< this repository/m);
 
-  const open = { number: 5, draft: false, node_id: "PR_5", html_url: "https://example.org/pull/5" };
-  const update = fakeApi({ open });
+  const update = fakeApi({ open: OPEN });
   await action(s, update);
   const converted = update.calls.find(([, url]) => url === `${API}/graphql`);
   assert.deepEqual(converted[2].variables, { id: "PR_5" });
@@ -191,4 +200,39 @@ test("nothing to change opens nothing", async () => {
   assert.equal(status, 0, log);
   assert.match(log, /No file changes to propose/);
   assert.equal(api.calls.length, 0);
+});
+
+test("an amended commit of the action is someone's own, and the branch stays", async () => {
+  const s = setup("amended");
+  await action(s, fakeApi());
+  const clone = repository("amended-clone");
+  git(clone, "fetch", "--quiet", s.remote, "chore/template-sync");
+  git(clone, "checkout", "--quiet", "FETCH_HEAD");
+  git(clone, "commit", "--quiet", "--amend", "--no-edit", "--allow-empty");
+  const amended = git(clone, "rev-parse", "HEAD");
+  assert.match(git(clone, "log", "-1", "--format=%B"), new RegExp(`${TRAILER}: ${s.theirs}`));
+  git(clone, "push", "--quiet", "--force", s.remote, "HEAD:refs/heads/chore/template-sync");
+
+  commit(s.template, { "a.md": "a, newer\n" });
+  const { outputs } = await action(s, fakeApi({ open: OPEN }));
+  assert.equal(outputs["pull-request-state"], "kept");
+  assert.equal(branchHead(s), amended);
+});
+
+test("another branch's open pull request is left alone, even where the forge ignores the head filter", async () => {
+  const s = setup("other");
+  const other = { ...OPEN, number: 9, head: { ref: "feature", repo: { full_name: "me/project" } } };
+  const fork = { ...OPEN, number: 8, head: { ref: "chore/template-sync", repo: { full_name: "someone/fork" } } };
+  const api = fakeApi({ open: [other, fork] });
+  const { outputs } = await action(s, api);
+  assert.equal(outputs["pull-request-state"], "created");
+  assert.ok(!api.calls.some(([method]) => method === "PATCH"));
+});
+
+test("a refused draft conversion fails the run", async () => {
+  const s = setup("refused", { "b.md": "one\ntwo\nthree, ours\n" });
+  const api = fakeApi({ open: OPEN, graphql: { errors: [{ message: "not allowed" }] } });
+  const { status, log } = await action(s, api);
+  assert.equal(status, 1);
+  assert.match(log, /#5 has conflicts but stays ready: not allowed/);
 });

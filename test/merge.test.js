@@ -11,11 +11,12 @@ import {
   KEEP_DELETED_UPSTREAM,
   MERGE,
   pathspecs,
+  plan,
   STAY_DELETED,
   STAY_DELETED_CHANGED,
   UPDATE,
 } from "../src/merge.js";
-import { commit, repository } from "./repo.js";
+import { commit, git, repository } from "./repo.js";
 
 const file = (text, mode = "100644") => ({ mode, data: Buffer.from(text) });
 const merge = { mergeFile: createGit(process.cwd()).mergeFile, labels: ["ours", "base", "theirs"] };
@@ -101,6 +102,28 @@ test("the renderer replaces longer names first and leaves verbatim paths alone",
   const binary = { mode: "100644", data: Buffer.from([0, 98]) };
   assert.equal(render("logo.png", binary), binary);
   assert.equal(render("gone.md", null), null);
+});
+
+test("a path named after the template is merged under the name this repository gave it", () => {
+  const template = repository("renamed-template");
+  const base = commit(template, { "blue_domain/x.py": "x\n", "LICENSE.blue_domain": "l\n" });
+  const theirs = commit(template, { "blue_domain/x.py": "x, new\n", "LICENSE.blue_domain": "l, new\n" });
+  const dir = repository("renamed-project");
+  commit(dir, { "my_device/x.py": "x\n", "LICENSE.blue_domain": "l\n" });
+  git(dir, "fetch", "--quiet", template, "+refs/heads/main:refs/template");
+  const changes = plan(createGit(dir), {
+    ours: "HEAD",
+    base,
+    theirs,
+    replacements: { pairs: [["blue_domain", "my_device"]], verbatim: ["LICENSE.*"] },
+  });
+  assert.deepEqual(
+    changes.map(({ path, kind }) => [path, kind]),
+    [
+      ["LICENSE.blue_domain", "update"],
+      ["my_device/x.py", "update"],
+    ],
+  );
 });
 
 test("pathspecs match the way git reset matches them, wildcards and magic included", () => {

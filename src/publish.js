@@ -61,13 +61,17 @@ export async function publish(git, client, options) {
   const { ours, theirs, commit } = options;
   const pulls = `${api}/repos/${repository}/pulls`;
   const head = encodeURIComponent(`${repository.split("/")[0]}:${branch}`);
-  const [open] = await client.get(`${pulls}?head=${head}&state=open`);
+  // Some forges ignore the head filter and list every pull request, so the head is checked here as well.
+  const isSync = (pull) => pull.head?.ref === branch && pull.head?.repo?.full_name === repository;
+  const open = (await client.pages(`${pulls}?head=${head}&state=open&per_page=100`)).find(isSync);
 
   let tip = commit;
   const current = git.remoteBranch(remoteUrl, branch, auth);
   if (current) {
     git.fetch(remoteUrl, branch, BRANCH_REF, auth);
-    const merged = mergedTemplate(git.message(current));
+    // An amend or a cherry-pick keeps the trailer but not the committer, and is someone's own commit.
+    const { author, committer } = git.emails(current);
+    const merged = author === BOT.email && committer === BOT.email ? mergedTemplate(git.message(current)) : null;
     if (!merged) {
       if (open)
         await commentOnce(client, api, repository, open.number, marker("newer", theirs), newerNote(theirs, branch));
@@ -78,7 +82,8 @@ export async function publish(git, client, options) {
 
   if (!open) {
     const closed = await client.get(`${pulls}?head=${head}&state=closed&per_page=20`);
-    if (closed.some((pull) => !pull.merged_at && pull.body?.includes(marker("template-commit", theirs)))) {
+    const offered = (pull) => !pull.merged_at && pull.body?.includes(marker("template-commit", theirs));
+    if (closed.some((pull) => isSync(pull) && offered(pull))) {
       return { state: "declined", pull: null };
     }
   }
@@ -89,10 +94,14 @@ export async function publish(git, client, options) {
   if (open) {
     const pull = await client.patch(`${pulls}/${open.number}`, { title, body: text });
     if (draft && !open.draft) {
-      await client.post(graphqlUrl, {
+      const answer = await client.post(graphqlUrl, {
         query: "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { clientMutationId } }",
         variables: { id: open.node_id },
       });
+      // GraphQL reports a refused mutation with status 200 and an errors list.
+      if (answer?.errors?.length) {
+        throw new Error(`pull request #${open.number} has conflicts but stays ready: ${answer.errors[0].message}`);
+      }
     }
     return { state: "updated", pull };
   }
