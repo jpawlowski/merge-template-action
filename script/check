@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+
+# script/check: Everything CI checks. Tools come from mise.toml.
+#
+# Usage:
+#   script/check [lint|test]
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+what="${1:-all}"
+
+if [[ "${what}" == all || "${what}" == lint ]]; then
+    biome ci .
+    shfmt -f . | xargs shellcheck
+    shfmt -d .
+    actionlint
+    zizmor --quiet .
+    betterleaks git --no-banner .
+fi
+
+if [[ "${what}" == all || "${what}" == test ]]; then
+    node --test "test/*.test.js"
+fi
