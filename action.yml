@@ -1,0 +1,47 @@
+name: Merge Template Updates
+description: Merge a template repository's updates three-way, so your own changes to its files survive (template sync)
+author: jpawlowski
+
+branding:
+  icon: git-merge
+  color: blue
+
+inputs:
+  template:
+    description: The template repository, as owner/name on this server or as a clone URL
+    required: true
+  template-branch:
+    description: Branch of the template to take over
+    default: main
+  base:
+    description: >-
+      The template commit this repository last took over, which the merge compares both sides with. Required for
+      now; a later version records it.
+    required: true
+  ignore-file:
+    description: >-
+      File listing the paths the merge leaves alone, one pathspec per line, as actions-template-sync reads
+      .templatesyncignore. A missing file ignores nothing.
+    default: .templatesyncignore
+  replacements-file:
+    description: >-
+      JSON file with the names to replace in the template's files before merging:
+      {"pairs": [["TemplateName", "YourName"]], "verbatim": ["pathspec of files left as they are"]}
+    default: ""
+  dry-run:
+    description: List what the merge would do and change nothing. This version only does dry runs.
+    default: "true"
+
+outputs:
+  changes:
+    description: JSON array of { path, kind } for every path the merge changes or reports
+  conflicts:
+    description: How many files have conflicts
+  needs-a-look:
+    description: How many paths need a look before merging, conflicts included
+  template-commit:
+    description: The template commit that was merged
+
+runs:
+  using: node24
+  main: src/index.js

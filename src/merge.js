@@ -1,0 +1,124 @@
+// Decide, file by file, what a three-way merge of the template into this repository does.
+//
+// base is the template commit this repository last took over, theirs the template's current commit, ours this
+// repository. Base and theirs are first rendered with this repository's names. A change only one side made wins; a
+// change both made is merged; a deletion is carried over unless the other side changed the file.
+
+import { GITLINK, SYMLINK } from "./git.js";
+
+export const UPDATE = "update";
+export const ADD = "add";
+export const MERGE = "merge";
+export const DELETE = "delete";
+export const CONFLICT = "conflict";
+export const KEEP_DELETED_UPSTREAM = "keep, deleted in the template";
+export const STAY_DELETED_CHANGED = "stay deleted, changed in the template";
+export const KEEP = "keep";
+export const STAY_DELETED = "stay deleted";
+
+/** In the order a summary lists them. */
+export const KINDS = [
+  UPDATE,
+  ADD,
+  MERGE,
+  DELETE,
+  CONFLICT,
+  KEEP_DELETED_UPSTREAM,
+  STAY_DELETED_CHANGED,
+  KEEP,
+  STAY_DELETED,
+];
+/** What a maintainer has to look at before merging. */
+export const NEEDS_A_LOOK = new Set([CONFLICT, KEEP_DELETED_UPSTREAM, STAY_DELETED_CHANGED]);
+/** What leaves the file as this repository has it, and so is only listed on request. */
+export const UNCHANGED = new Set([KEEP, STAY_DELETED, KEEP_DELETED_UPSTREAM, STAY_DELETED_CHANGED]);
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The content as text, or null for a binary file, a symlink or a submodule. */
+export function textOf(file) {
+  if (!file || file.mode === SYMLINK || file.mode === GITLINK || file.data.includes(0)) return null;
+  try {
+    return utf8.decode(file.data);
+  } catch {
+    return null;
+  }
+}
+
+export const same = (a, b) => (a && b ? a.mode === b.mode && a.data.equals(b.data) : a === b);
+
+/**
+ * Decide one path from its three versions. Each is { mode, data } or null where that side has no file.
+ * Returns { kind, result } with result null for no file, or null where there is nothing to do or say.
+ */
+export function decide(base, ours, theirs, { mergeFile, labels }) {
+  if (same(ours, theirs) || (!base && !theirs)) return null;
+  if (!theirs) {
+    return same(ours, base) ? { kind: DELETE, result: null } : { kind: KEEP_DELETED_UPSTREAM, result: ours };
+  }
+  if (!ours) {
+    if (!base) return { kind: ADD, result: theirs };
+    return { kind: same(theirs, base) ? STAY_DELETED : STAY_DELETED_CHANGED, result: null };
+  }
+  if (same(ours, base)) return { kind: UPDATE, result: theirs };
+  if (same(theirs, base)) return { kind: KEEP, result: ours };
+
+  const texts = [textOf(ours), base ? textOf(base) : "", textOf(theirs)];
+  if (texts.includes(null)) return { kind: CONFLICT, result: ours };
+  // The template's mode wins where this repository kept the base's, as with any other change only one side made.
+  const mode = base && ours.mode === base.mode ? theirs.mode : ours.mode;
+  const { data, conflicted } = mergeFile(...texts.map((t) => Buffer.from(t, "utf8")), labels);
+  return { kind: conflicted ? CONFLICT : MERGE, result: { mode, data } };
+}
+
+/** The pathspecs an ignore file names. Comments are stripped the way actions-template-sync strips them. */
+export function pathspecs(text) {
+  return text
+    .replaceAll("\r", "")
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .map((line) => line.split("#", 1)[0].trim())
+    .filter(Boolean);
+}
+
+/**
+ * Replace the template's names with this repository's. pairs is [[old, new], ...]; the longest old name goes first,
+ * so that no name is replaced inside a longer one. Paths in verbatim, binary files and symlinks stay as they are.
+ */
+export function createRenderer(pairs, verbatim = new Set()) {
+  const ordered = [...pairs].filter(([old, now]) => old && old !== now).sort((a, b) => b[0].length - a[0].length);
+  return (path, file) => {
+    const text = textOf(file);
+    if (text === null || verbatim.has(path) || ordered.length === 0) return file;
+    let rendered = text;
+    for (const [old, now] of ordered) rendered = rendered.replaceAll(old, now);
+    return { mode: file.mode, data: Buffer.from(rendered, "utf8") };
+  };
+}
+
+/**
+ * Every path the merge changes or has to report, sorted by path: [{ path, kind, ours, result }].
+ * git reads the three commits; replacements is { pairs, verbatim } with verbatim as pathspecs.
+ */
+export function plan(git, { ours, base, theirs, ignore = [], replacements = {} }) {
+  const trees = { ours: git.tree(ours), base: git.tree(base), theirs: git.tree(theirs) };
+  const skipped = new Set([ours, base, theirs].flatMap((rev) => git.matching(rev, ignore)));
+  const verbatim = new Set([base, theirs].flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
+  const render = createRenderer(replacements.pairs ?? [], verbatim);
+  const read = (tree, path) => {
+    const entry = tree.get(path);
+    return entry && { mode: entry.mode, data: entry.mode === GITLINK ? Buffer.from(entry.oid) : git.blob(entry.oid) };
+  };
+  const labels = ["this repository", `template ${base.slice(0, 12)}`, `template ${theirs.slice(0, 12)}`];
+  const merge = { mergeFile: git.mergeFile, labels };
+
+  const paths = new Set([...trees.ours.keys(), ...trees.base.keys(), ...trees.theirs.keys()]);
+  const changes = [];
+  for (const path of [...paths].sort()) {
+    if (skipped.has(path)) continue;
+    const mine = read(trees.ours, path);
+    const decision = decide(render(path, read(trees.base, path)), mine, render(path, read(trees.theirs, path)), merge);
+    if (decision) changes.push({ path, kind: decision.kind, ours: mine, result: decision.result });
+  }
+  return changes;
+}
