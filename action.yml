@@ -35,8 +35,8 @@ inputs:
     default: .templatesyncignore
   replacements-file:
     description: >-
-      JSON file with the names to replace in the template's files and paths before merging:
-      {"pairs": [["TemplateName", "YourName"]], "verbatim": ["pathspec of files left as they are"]}
+      JSON file with the names to replace in the template's files and paths before merging; see "Your own names" in
+      the README
     default: ""
   hold:
     description: >-

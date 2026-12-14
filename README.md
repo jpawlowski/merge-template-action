@@ -8,10 +8,8 @@ Bring a template repository's updates into a repository made from it, without lo
 merged three-way against the template commit you last took over: what only the template changed is updated, what only
 you changed stays, what both changed is merged or shown as a conflict, and deletions on either side are kept.
 
-- Your changes to the template's files survive. A conflict is shown, never resolved in the template's favour.
-- Deletions arrive, and files you deleted stay deleted.
-- The template's names can be replaced with yours, in file contents and in paths.
-- Reads `.templatesyncignore` the way actions-template-sync does, and takes over from it without a manual step.
+- A conflict is shown, never resolved in the template's favour.
+- Takes over from actions-template-sync and its `.templatesyncignore` without a manual step.
 - No dependencies.
 
 ## Usage
@@ -48,7 +46,8 @@ why the example holds them back. And a pull request it opens starts no workflow,
 someone pushes to the branch. A GitHub App token, or a fine-grained token with write access to contents, pull requests
 and workflows, lifts both: pass it as `github-token` and drop `hold`.
 
-The template has to be readable without a token: a public repository, or a clone URL that carries its own access.
+The token reaches git through the environment, never the command line, and goes only to the server the workflow runs
+on. The template has to be readable without a token: a public repository, or a clone URL that carries its own access.
 
 ## What a run does
 
@@ -76,8 +75,8 @@ A conflict in a binary file, a symlink or a submodule keeps your version and is 
 
 The action rebuilds `chore/template-sync` on every run, as long as the newest commit on it is its own. Push a commit
 of your own to it, to resolve a conflict for example, and later runs leave the branch alone; the pull request gets a
-comment when the template moves on. Merge the pull request with squash or a merge commit: either way the record lands
-on your branch, and the next run starts from there.
+comment when the template moves on. Squash and merge commits both work: the record lands
+on your branch.
 
 A pull request you close without merging is not opened again for the same template commit. The next template commit
 offers everything again, what you declined included.
@@ -94,8 +93,7 @@ offers everything again, what you declined included.
 ```
 
 `held` lists what `hold` kept back, with the older base those paths were last merged against. A later run without
-`hold` merges them from there, so the template's changes to them arrive as the template's and are not mistaken for
-yours. Do not edit the record by hand; set `base` for a single run instead.
+`hold` merges them from that older base. Do not edit the record by hand; set `base` for a single run instead.
 
 ### The first run
 
@@ -134,20 +132,20 @@ into your `my_package/x.py`. Files matched by `verbatim`, binary files and symli
 
 `template` is required; the rest are optional.
 
-| Input               | Default                         | Meaning                                                   |
-| ------------------- | ------------------------------- | --------------------------------------------------------- |
-| `template`          |                                 | `owner/name` on this server, or a clone URL               |
-| `template-branch`   | `main`                          | Branch of the template                                    |
-| `base`              | from the record                 | Template commit to compare with, for this run only        |
-| `record-file`       | `.templatesync.json`            | Where the merged template commit is recorded              |
-| `ignore-file`       | `.templatesyncignore`           | Paths left alone, one pathspec per line                   |
-| `replacements-file` | none                            | [Your own names](#your-own-names)                         |
-| `hold`              | none                            | Paths this run must not change, one pathspec per line     |
-| `branch`            | `chore/template-sync`           | Branch the merge is pushed to                             |
-| `title`             | `chore: merge template updates` | Title of the pull request and subject of its commit       |
-| `labels`            | `template-sync`                 | Comma-separated labels for a new pull request             |
-| `dry-run`           | `false`                         | List what would happen in the job summary, change nothing |
-| `github-token`      | the workflow's token            | Pushes the branch and opens the pull request              |
+| Input               | Default                         | Meaning                                                           |
+| ------------------- | ------------------------------- | ----------------------------------------------------------------- |
+| `template`          |                                 | `owner/name` on this server, or a clone URL                       |
+| `template-branch`   | `main`                          | Branch of the template                                            |
+| `base`              | from the record                 | Template commit to compare with, for this run only                |
+| `record-file`       | `.templatesync.json`            | Where the merged template commit is recorded                      |
+| `ignore-file`       | `.templatesyncignore`           | Paths left alone, one pathspec per line                           |
+| `replacements-file` | none                            | [Your own names](#your-own-names)                                 |
+| `hold`              | none                            | Paths this run must not change, one pathspec per line             |
+| `branch`            | `chore/template-sync`           | Branch the merge is pushed to                                     |
+| `title`             | `chore: merge template updates` | Title of the pull request and subject of its commit               |
+| `labels`            | `template-sync`                 | Comma-separated labels for a new pull request                     |
+| `dry-run`           | `false`                         | List what would happen in the job summary, change nothing         |
+| `github-token`      | the workflow's token            | Pushes the branch and opens the pull request; see [Usage](#usage) |
 
 Lines in `.templatesyncignore` and `hold` are git pathspecs, read as `git reset` reads them: `tests/` is the
 top-level directory only, `*.py` matches in every directory, and `:(glob)**/LICENSE` uses glob magic. A `#` starts a
@@ -167,11 +165,6 @@ comment.
 | `pull-request-number` | `12`                                | Number of the pull request, where there is one      |
 | `pull-request-url`    | `https://github.com/…/pull/12`      | Its address                                         |
 
-## Permissions
-
-`contents: write` to push the branch and `pull-requests: write` to open the pull request. The token reaches git
-through the environment, never the command line, and goes only to the server the workflow runs on.
-
 ## Gitea and Forgejo
 
 The action is built for GitHub. On Gitea and Forgejo it merges and opens the pull request, but these servers have no
@@ -187,7 +180,7 @@ their runners.
 | `@vX.Y`                  | its patch releases             | with each patch   |
 | `@vX`                    | every compatible release       | with each release |
 
-A change to an input, an output or the record that breaks an existing workflow is a new major version. Renovate and
+A renamed or removed input or output, a changed default or a changed format of the record is a new major version. Renovate and
 Dependabot both update a SHA pin that carries the version in a comment.
 
 ## License

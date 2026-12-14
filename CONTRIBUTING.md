@@ -12,4 +12,4 @@ Open an issue first for anything larger than a small fix.
 ## Releases
 
 Every push to `main` updates a release pull request. Merging it publishes `vX.Y.Z` with its notes and moves `vX.Y` and
-`vX`. A breaking change carries `!` in its title and makes a new major version.
+`vX`. A breaking change carries `!` in its title.
