@@ -16,7 +16,15 @@ const OPEN = { number: 5, draft: false, node_id: "PR_5", html_url: "https://exam
  * A fake API that, like some forges, ignores the head filter: open and closed are every pull request it lists.
  * calls is what was asked of it.
  */
-function fakeApi({ open = [], closed = [], comments = [], graphql = {}, refuseDraft = false, dropDraft = false } = {}) {
+function fakeApi({
+  open = [],
+  closed = [],
+  comments = [],
+  graphql = {},
+  refuseDraft = false,
+  dropDraft = false,
+  refuseLabels = false,
+} = {}) {
   const calls = [];
   const openPulls = [open].flat();
   const client = {
@@ -39,6 +47,7 @@ function fakeApi({ open = [], closed = [], comments = [], graphql = {}, refuseDr
         return dropDraft ? { ...pull, draft: false } : pull;
       }
       if (url.endsWith("/graphql")) return graphql;
+      if (refuseLabels && url.endsWith("/labels")) throw new Error("403 labels refused");
       return {};
     },
     patch: async (url, body) => {
@@ -249,4 +258,12 @@ test("where drafts are refused or dropped, a ready pull request opens with a war
     assert.equal(outputs["pull-request-state"], "created");
     assert.match(log, /::warning [^\n]*#5 has conflicts but is ready for review/);
   }
+});
+
+test("a draft whose labels fail warns about the labels only", async () => {
+  const s = setup("nolabels", { "b.md": "one\ntwo\nthree, ours\n" });
+  const { status, log } = await action(s, fakeApi({ refuseLabels: true }));
+  assert.equal(status, 0, log);
+  assert.match(log, /::warning [^\n]*labels not set: 403 labels refused/);
+  assert.doesNotMatch(log, /ready for review/);
 });

@@ -126,7 +126,7 @@ export async function publish(git, client, options) {
       .post(`${api}/repos/${repository}/issues/${pull.number}/labels`, { labels })
       .catch((error) => warnings.push(`labels not set: ${error.message}`));
   }
-  if (draft && warnings.length) warnings[0] = `#${pull.number} has conflicts but is ready for review: ${warnings[0]}`;
+  if (draft && !pull.draft) warnings[0] = `#${pull.number} has conflicts but is ready for review: ${warnings[0]}`;
   if (warnings.length) return { state: "created", pull, warning: warnings.join("; ") };
   return { state: "created", pull };
 }
