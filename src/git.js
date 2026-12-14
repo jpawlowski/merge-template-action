@@ -55,6 +55,38 @@ export function createGit(cwd) {
       return files;
     },
 
+    /** Every commit of rev's history with its tree, newest first: [{ commit, tree }]. */
+    history(rev) {
+      return text(["log", "--format=%H %T", rev])
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [commit, tree] = line.split(" ");
+          return { commit, tree };
+        });
+    },
+
+    /** The commits of rev's history that have no parent. */
+    roots(rev) {
+      return text(["rev-list", "--max-parents=0", rev]).split("\n").filter(Boolean);
+    },
+
+    /** The tree id of a commit. */
+    treeOf(rev) {
+      return text(["rev-parse", `${rev}^{tree}`]).trim();
+    },
+
+    /** Whether this clone was made with a limited depth, so that its oldest commits are not its real roots. */
+    isShallow() {
+      return text(["rev-parse", "--is-shallow-repository"]).trim() === "true";
+    },
+
+    /** The content of path in rev, or null where rev has no such file. */
+    show(rev, path) {
+      const result = run(["cat-file", "blob", `${rev}:${path}`], { allow: [0, 128] });
+      return result.status === 0 ? result.stdout : null;
+    },
+
     /** The content of a blob. */
     blob(oid) {
       return run(["cat-file", "blob", oid]).stdout;

@@ -1,40 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
 import { run, templateUrl } from "../src/main.js";
-
-const root = mkdtempSync(join(tmpdir(), "merge-template-test-"));
-after(() => rmSync(root, { recursive: true, force: true }));
-
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
-function repository(name) {
-  const dir = join(root, name);
-  mkdirSync(dir);
-  git(dir, "init", "--quiet", "--initial-branch=main");
-  git(dir, "config", "user.email", "test@example.com");
-  git(dir, "config", "user.name", "Test");
-  git(dir, "config", "core.autocrlf", "false");
-  return dir;
-}
-
-function commit(dir, files) {
-  for (const [path, content] of Object.entries(files)) {
-    const file = join(dir, path);
-    if (content === null) {
-      git(dir, "rm", "--quiet", path);
-      continue;
-    }
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content);
-    git(dir, "add", path);
-  }
-  git(dir, "commit", "--quiet", "-m", "change");
-  return git(dir, "rev-parse", "HEAD");
-}
+import { commit, git, repository } from "./repo.js";
 
 async function action(cwd, inputs) {
   const outputFile = join(cwd, "..", `${Date.now()}-output`);
@@ -121,6 +90,21 @@ test("only dry runs for now, and a base the template lacks stops the run", async
     assert.equal(missing.status, 1);
     assert.match(missing.log, /is not a commit of the template/);
   }
+});
+
+test("without a base input, the record names it, and neither side's record is merged", async () => {
+  const template = repository("template-3");
+  const first = commit(template, { "a.md": "a\n", ".templatesync.json": "{}" });
+  commit(template, { "a.md": "a, changed\n" });
+  const project = repository("project-3");
+  commit(project, { "a.md": "a\n", ".templatesync.json": JSON.stringify({ commit: first }) });
+
+  const { status, outputs, log } = await action(project, { template });
+  assert.equal(status, 0, log);
+  assert.equal(outputs.base, first);
+  assert.equal(outputs["base-source"], "the record");
+  assert.deepEqual(JSON.parse(outputs.changes), [{ path: "a.md", kind: "update" }]);
+  assert.match(log, /Base from the record\./);
 });
 
 test("owner/name becomes a clone URL on the workflow's server", () => {

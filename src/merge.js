@@ -97,28 +97,38 @@ export function createRenderer(pairs, verbatim = new Set()) {
 }
 
 /**
- * Every path the merge changes or has to report, sorted by path: [{ path, kind, ours, result }].
- * git reads the three commits; replacements is { pairs, verbatim } with verbatim as pathspecs.
+ * Every path the merge changes or has to report, sorted by path: [{ path, kind, base, ours, result }].
+ * git reads the commits; replacements is { pairs, verbatim } with verbatim as pathspecs. held maps a pathspec to an
+ * older base for the paths it matches, which an earlier run took over only up to that commit.
  */
-export function plan(git, { ours, base, theirs, ignore = [], replacements = {} }) {
-  const trees = { ours: git.tree(ours), base: git.tree(base), theirs: git.tree(theirs) };
-  const skipped = new Set([ours, base, theirs].flatMap((rev) => git.matching(rev, ignore)));
-  const verbatim = new Set([base, theirs].flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
+export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, held = {} }) {
+  const trees = new Map();
+  const tree = (rev) => trees.get(rev) ?? trees.set(rev, git.tree(rev)).get(rev);
+  const baseOf = new Map();
+  for (const [spec, commit] of Object.entries(held)) {
+    for (const path of [ours, commit, theirs].flatMap((rev) => git.matching(rev, [spec]))) {
+      if (!baseOf.has(path)) baseOf.set(path, commit);
+    }
+  }
+  const bases = [base, ...new Set(baseOf.values())];
+  const skipped = new Set([ours, theirs, ...bases].flatMap((rev) => git.matching(rev, ignore)));
+  const verbatim = new Set([theirs, ...bases].flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
   const render = createRenderer(replacements.pairs ?? [], verbatim);
-  const read = (tree, path) => {
-    const entry = tree.get(path);
+  const read = (rev, path) => {
+    const entry = tree(rev).get(path);
     return entry && { mode: entry.mode, data: entry.mode === GITLINK ? Buffer.from(entry.oid) : git.blob(entry.oid) };
   };
-  const labels = ["this repository", `template ${base.slice(0, 12)}`, `template ${theirs.slice(0, 12)}`];
-  const merge = { mergeFile: git.mergeFile, labels };
+  const label = (rev) => `template ${rev.slice(0, 12)}`;
 
-  const paths = new Set([...trees.ours.keys(), ...trees.base.keys(), ...trees.theirs.keys()]);
+  const paths = new Set(bases.concat(ours, theirs).flatMap((rev) => [...tree(rev).keys()]));
   const changes = [];
   for (const path of [...paths].sort()) {
     if (skipped.has(path)) continue;
-    const mine = read(trees.ours, path);
-    const decision = decide(render(path, read(trees.base, path)), mine, render(path, read(trees.theirs, path)), merge);
-    if (decision) changes.push({ path, kind: decision.kind, ours: mine, result: decision.result });
+    const from = baseOf.get(path) ?? base;
+    const mine = read(ours, path);
+    const merge = { mergeFile: git.mergeFile, labels: ["this repository", label(from), label(theirs)] };
+    const decision = decide(render(path, read(from, path)), mine, render(path, read(theirs, path)), merge);
+    if (decision) changes.push({ path, kind: decision.kind, base: from, ours: mine, result: decision.result });
   }
   return changes;
 }

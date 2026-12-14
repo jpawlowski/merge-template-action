@@ -15,9 +15,19 @@ inputs:
     default: main
   base:
     description: >-
-      The template commit this repository last took over, which the merge compares both sides with. Required for
-      now; a later version records it.
-    required: true
+      The template commit this repository last took over, which the merge compares both sides with. Leave it empty:
+      the action reads it from the record file, and without one finds it from the last merged pull request of
+      actions-template-sync or from this repository's first commit. Set it only where neither finds it.
+    default: ""
+  record-file:
+    description: >-
+      File in which the action records the template commit it merged, so that the next run starts from there
+    default: .templatesync.json
+  github-token:
+    description: >-
+      Token that reads this repository's pull requests, to find the last merged actions-template-sync pull request
+      while there is no record
+    default: ${{ github.token }}
   ignore-file:
     description: >-
       File listing the paths the merge leaves alone, one pathspec per line, as actions-template-sync reads
@@ -41,6 +51,10 @@ outputs:
     description: How many paths need a look before merging, conflicts included
   template-commit:
     description: The template commit that was merged
+  base:
+    description: The template commit both sides were compared with
+  base-source:
+    description: Where the base came from, such as the record or a pull request
 
 runs:
   using: node24
