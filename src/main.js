@@ -127,7 +127,7 @@ export async function run(env, { cwd = process.cwd(), write, client: makeClient 
     }
     const remoteUrl = `${serverUrl}/${repository}.git`;
     const branch = runner.input("branch", "chore/template-sync") || "chore/template-sync";
-    const { state, pull } = await publish(git, client, {
+    const { state, pull, warning } = await publish(git, client, {
       api: apiUrl,
       graphqlUrl: env.GITHUB_GRAPHQL_URL || `${apiUrl}/graphql`,
       repository,
@@ -154,6 +154,7 @@ export async function run(env, { cwd = process.cwd(), write, client: makeClient 
       declined: `A closed pull request already offered template commit ${theirs.slice(0, 12)}; not offered again`,
     };
     runner.notice(messages[state]);
+    if (warning) runner.warning(warning);
     runner.output("pull-request-state", state);
     if (pull) {
       runner.output("pull-request-number", String(pull.number));

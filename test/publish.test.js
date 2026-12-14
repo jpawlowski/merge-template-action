@@ -22,13 +22,13 @@ function fakeApi({ open = [], closed = [], comments = [], graphql = {} } = {}) {
   const client = {
     get: async (url) => {
       calls.push(["GET", url]);
-      if (url.includes("state=closed")) return closed;
       throw new Error(`unexpected GET ${url}`);
     },
     pages: async (url) => {
       calls.push(["GET", url]);
       if (url.includes("/comments")) return comments;
       if (url.includes("state=open")) return openPulls;
+      if (url.includes("state=closed")) return closed;
       return [];
     },
     post: async (url, body) => {
@@ -229,10 +229,10 @@ test("another branch's open pull request is left alone, even where the forge ign
   assert.ok(!api.calls.some(([method]) => method === "PATCH"));
 });
 
-test("a refused draft conversion fails the run", async () => {
+test("a refused draft conversion is a warning", async () => {
   const s = setup("refused", { "b.md": "one\ntwo\nthree, ours\n" });
   const api = fakeApi({ open: OPEN, graphql: { errors: [{ message: "not allowed" }] } });
   const { status, log } = await action(s, api);
-  assert.equal(status, 1);
-  assert.match(log, /#5 has conflicts but stays ready: not allowed/);
+  assert.equal(status, 0, log);
+  assert.match(log, /::warning [^\n]*#5 has conflicts but stays ready: not allowed/);
 });

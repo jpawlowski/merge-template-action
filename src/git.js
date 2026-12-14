@@ -195,6 +195,17 @@ export function createGit(cwd) {
       });
     },
 
+    /** As matching, for files under other names than a commit has them: a Map of path → { mode, oid }. */
+    matchingFiles(files, pathspecs) {
+      if (pathspecs.length === 0 || files.size === 0) return [];
+      return withTempDir((folder) => {
+        const env = { GIT_INDEX_FILE: join(folder, "index") };
+        const lines = [...files].map(([path, { mode, oid }]) => `${mode} ${oid}\t${path}\0`);
+        run(["update-index", "-z", "--add", "--index-info"], { env, input: lines.join("") });
+        return zeroSeparated(text(["ls-files", "-z", "--cached", "--full-name", "--", ...pathspecs], { env }));
+      });
+    },
+
     /** Merge three texts; returns the result and whether it holds conflict markers. */
     mergeFile(ours, base, theirs, labels) {
       return withTempDir((folder) => {

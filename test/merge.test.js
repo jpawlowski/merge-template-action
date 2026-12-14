@@ -124,6 +124,23 @@ test("a path named after the template is merged under the name this repository g
       ["my_device/x.py", "update"],
     ],
   );
+
+  const newer = commit(template, { "blue_domain/new.py": "new\n" });
+  git(dir, "fetch", "--quiet", template, "+refs/heads/main:refs/template");
+  const replacements = { pairs: [["blue_domain", "my_device"]] };
+  for (const spec of ["my_device/", "blue_domain/"]) {
+    const ignored = plan(createGit(dir), { ours: "HEAD", base, theirs: newer, ignore: [spec], replacements });
+    assert.deepEqual(
+      ignored.map(({ path }) => path),
+      ["LICENSE.my_device"],
+      `${spec} keeps the template's new file out`,
+    );
+    const held = plan(createGit(dir), { ours: "HEAD", base, theirs: newer, hold: [spec], replacements });
+    assert.ok(
+      held.filter(({ path }) => path.startsWith("my_device/")).every((change) => change.held),
+      spec,
+    );
+  }
 });
 
 test("pathspecs match the way git reset matches them, wildcards and magic included", () => {

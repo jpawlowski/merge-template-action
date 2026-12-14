@@ -81,7 +81,7 @@ export async function publish(git, client, options) {
   }
 
   if (!open) {
-    const closed = await client.get(`${pulls}?head=${head}&state=closed&per_page=20`);
+    const closed = await client.pages(`${pulls}?head=${head}&state=closed&per_page=100`);
     const offered = (pull) => !pull.merged_at && pull.body?.includes(marker("template-commit", theirs));
     if (closed.some((pull) => isSync(pull) && offered(pull))) {
       return { state: "declined", pull: null };
@@ -94,14 +94,18 @@ export async function publish(git, client, options) {
   if (open) {
     const pull = await client.patch(`${pulls}/${open.number}`, { title, body: text });
     if (draft && !open.draft) {
-      const answer = await client.post(graphqlUrl, {
-        query: "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { clientMutationId } }",
-        variables: { id: open.node_id },
-      });
-      // GraphQL reports a refused mutation with status 200 and an errors list.
-      if (answer?.errors?.length) {
-        throw new Error(`pull request #${open.number} has conflicts but stays ready: ${answer.errors[0].message}`);
-      }
+      // GraphQL reports a refused mutation with status 200 and an errors list; a forge without GraphQL answers 404.
+      const reason = await client
+        .post(graphqlUrl, {
+          query: "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { clientMutationId } }",
+          variables: { id: open.node_id },
+        })
+        .then(
+          (answer) => answer?.errors?.[0]?.message,
+          (error) => error.message,
+        );
+      if (reason)
+        return { state: "updated", pull, warning: `#${open.number} has conflicts but stays ready: ${reason}` };
     }
     return { state: "updated", pull };
   }

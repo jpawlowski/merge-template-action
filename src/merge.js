@@ -113,7 +113,6 @@ export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, 
   const verbatim = new Set(templateRevs.flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
   // The template's paths carry its names too, as a directory named after it does; a verbatim path keeps its name.
   const rename = (rev) => (path) => (rev === ours || verbatim.has(path) ? path : replace(path));
-  const matching = (rev, specs) => git.matching(rev, specs).map(rename(rev));
   const trees = new Map();
   const tree = (rev) => {
     if (!trees.has(rev)) {
@@ -122,6 +121,11 @@ export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, 
     }
     return trees.get(rev);
   };
+  // A pathspec may name a template path by the template's name or by this repository's: both match.
+  const matching = (rev, specs) =>
+    rev === ours
+      ? git.matching(rev, specs)
+      : [...git.matching(rev, specs).map(rename(rev)), ...git.matchingFiles(tree(rev), specs)];
   const baseOf = new Map();
   for (const [spec, commit] of Object.entries(held)) {
     for (const path of [ours, commit, theirs].flatMap((rev) => matching(rev, [spec]))) {
