@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { nextRecord } from "../src/base.js";
 import { run } from "../src/main.js";
-import { mergedTemplate, nextRecord, TRAILER } from "../src/publish.js";
-import { commit, git, repository } from "./repo.js";
+import { mergedTemplate, TRAILER } from "../src/publish.js";
+import { commit, git, readOutputs, repository } from "./repo.js";
 
 const API = "https://api.example.org";
 
@@ -73,10 +74,7 @@ async function action(s, api, inputs = {}) {
   for (const [name, value] of Object.entries(inputs)) env[`INPUT_${name.toUpperCase()}`] = value;
   const lines = [];
   const status = await run(env, { cwd: s.project, write: (line) => lines.push(line), client: api.make });
-  const outputs = {};
-  for (const [, key, , value] of readFileSync(outputFile, "utf8").matchAll(/^(\S+)<<(EOF-\S+)\n([\s\S]*?)\n\2$/gm)) {
-    outputs[key] = value;
-  }
+  const outputs = readOutputs(outputFile);
   return { status, outputs, log: lines.join("\n") };
 }
 

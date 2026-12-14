@@ -97,11 +97,12 @@ export function createRenderer(pairs, verbatim = new Set()) {
 }
 
 /**
- * Every path the merge changes or has to report, sorted by path: [{ path, kind, base, ours, result }].
+ * Every path the merge changes or has to report, sorted by path: [{ path, kind, base, held, ours, result }].
  * git reads the commits; replacements is { pairs, verbatim } with verbatim as pathspecs. held maps a pathspec to an
- * older base for the paths it matches, which an earlier run took over only up to that commit.
+ * older base for the paths it matches, which an earlier run took over only up to that commit. hold names the
+ * pathspecs this run must not change; their changes are marked held.
  */
-export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, held = {} }) {
+export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, held = {}, hold = [] }) {
   const trees = new Map();
   const tree = (rev) => trees.get(rev) ?? trees.set(rev, git.tree(rev)).get(rev);
   const baseOf = new Map();
@@ -113,14 +114,19 @@ export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, 
   const bases = [base, ...new Set(baseOf.values())];
   const skipped = new Set([ours, theirs, ...bases].flatMap((rev) => git.matching(rev, ignore)));
   const verbatim = new Set([theirs, ...bases].flatMap((rev) => git.matching(rev, replacements.verbatim ?? [])));
+  const heldBack = new Set([ours, theirs, base].flatMap((rev) => git.matching(rev, hold)));
   const render = createRenderer(replacements.pairs ?? [], verbatim);
+  const revs = [ours, theirs, ...bases];
+  const paths = new Set(revs.flatMap((rev) => [...tree(rev).keys()]));
+  const blobs = git.blobs(
+    revs.flatMap((rev) => [...tree(rev).values()].filter(({ mode }) => mode !== GITLINK).map(({ oid }) => oid)),
+  );
   const read = (rev, path) => {
     const entry = tree(rev).get(path);
-    return entry && { mode: entry.mode, data: entry.mode === GITLINK ? Buffer.from(entry.oid) : git.blob(entry.oid) };
+    return entry && { mode: entry.mode, data: entry.mode === GITLINK ? Buffer.from(entry.oid) : blobs.get(entry.oid) };
   };
   const label = (rev) => `template ${rev.slice(0, 12)}`;
 
-  const paths = new Set(bases.concat(ours, theirs).flatMap((rev) => [...tree(rev).keys()]));
   const changes = [];
   for (const path of [...paths].sort()) {
     if (skipped.has(path)) continue;
@@ -128,7 +134,16 @@ export function plan(git, { ours, base, theirs, ignore = [], replacements = {}, 
     const mine = read(ours, path);
     const merge = { mergeFile: git.mergeFile, labels: ["this repository", label(from), label(theirs)] };
     const decision = decide(render(path, read(from, path)), mine, render(path, read(theirs, path)), merge);
-    if (decision) changes.push({ path, kind: decision.kind, base: from, ours: mine, result: decision.result });
+    if (decision) {
+      changes.push({
+        path,
+        kind: decision.kind,
+        base: from,
+        held: heldBack.has(path),
+        ours: mine,
+        result: decision.result,
+      });
+    }
   }
   return changes;
 }

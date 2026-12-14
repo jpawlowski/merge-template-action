@@ -1,7 +1,7 @@
 // Throwaway git repositories for the tests.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
@@ -35,4 +35,13 @@ export function commit(dir, files, message = "change") {
   }
   git(dir, "commit", "--quiet", "--allow-empty", "-m", message);
   return git(dir, "rev-parse", "HEAD");
+}
+
+/** The outputs a run wrote to its GITHUB_OUTPUT file. */
+export function readOutputs(file) {
+  const outputs = {};
+  for (const [, name, , value] of readFileSync(file, "utf8").matchAll(/^(\S+)<<(EOF-\S+)\n([\s\S]*?)\n\2$/gm)) {
+    outputs[name] = value;
+  }
+  return outputs;
 }

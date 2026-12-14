@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { run, templateUrl } from "../src/main.js";
-import { commit, git, repository } from "./repo.js";
+import { commit, git, readOutputs, repository } from "./repo.js";
 
 async function action(cwd, inputs) {
   const outputFile = join(cwd, "..", `${Date.now()}-output`);
@@ -12,10 +12,7 @@ async function action(cwd, inputs) {
   for (const [name, value] of Object.entries(inputs)) env[`INPUT_${name.toUpperCase()}`] = value;
   const lines = [];
   const status = await run(env, { cwd, write: (line) => lines.push(line) });
-  const outputs = {};
-  for (const [, name, , value] of readFileSync(outputFile, "utf8").matchAll(/^(\S+)<<(EOF-\S+)\n([\s\S]*?)\n\2$/gm)) {
-    outputs[name] = value;
-  }
+  const outputs = readOutputs(outputFile);
   return { status, outputs, log: lines.join("\n") };
 }
 

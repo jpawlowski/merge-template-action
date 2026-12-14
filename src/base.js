@@ -30,9 +30,12 @@ export function readRecord(git, rev, file) {
 export async function syncPullRequests(client, apiUrl, repository) {
   const pulls = await client.pages(`${apiUrl}/repos/${repository}/pulls?state=closed&per_page=100`);
   return pulls
-    .filter((pull) => pull.merged_at && pull.head?.repo?.full_name === repository && SYNC_BRANCH.test(pull.head.ref))
+    .filter((pull) => pull.merged_at && pull.head?.repo?.full_name === repository)
     .sort((a, b) => b.merged_at.localeCompare(a.merged_at))
-    .map((pull) => ({ number: pull.number, prefix: pull.head.ref.match(SYNC_BRANCH)[1] }));
+    .flatMap((pull) => {
+      const prefix = pull.head.ref?.match(SYNC_BRANCH)?.[1];
+      return prefix ? [{ number: pull.number, prefix }] : [];
+    });
 }
 
 /**
@@ -81,4 +84,10 @@ export async function findBase(git, { ours, theirs, input, record, pullRequests 
   throw new Error(
     "no base found: no record, no merged template sync pull request, and the first commit matches no template commit; set base",
   );
+}
+
+/** The record after this merge. Paths held back keep the base they were last merged against. */
+export function nextRecord(theirs, hold, { base, held }) {
+  const next = Object.fromEntries(hold.map((spec) => [spec, held[spec] ?? base]));
+  return Object.keys(next).length ? { commit: theirs, held: next } : { commit: theirs };
 }

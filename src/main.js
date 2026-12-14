@@ -2,11 +2,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findBase, readRecord, syncPullRequests } from "./base.js";
+import { findBase, nextRecord, readRecord, syncPullRequests } from "./base.js";
 import { createGit } from "./git.js";
 import { createClient } from "./http.js";
 import { CONFLICT, KINDS, NEEDS_A_LOOK, pathspecs, plan, UNCHANGED } from "./merge.js";
-import { authEnv, buildCommit, nextRecord, publish } from "./publish.js";
+import { authEnv, buildCommit, publish } from "./publish.js";
 import { createRunner } from "./runner.js";
 
 const TEMPLATE_REF = "refs/merge-template/template";
@@ -29,14 +29,17 @@ export function readReplacements(file) {
   return { pairs, verbatim };
 }
 
-export function summarize(changes, { base, theirs, source, heldBack = new Set() }) {
+/** The changes this run applies or leaves that a maintainer has to look at before merging. */
+const needsALook = (changes) => changes.filter(({ held, kind }) => NEEDS_A_LOOK.has(kind) && !held);
+
+export function summarize(changes, { base, theirs, source }) {
   const counts = Object.fromEntries(KINDS.map((kind) => [kind, 0]));
   for (const { kind } of changes) counts[kind]++;
   const rows = KINDS.filter((kind) => counts[kind]).map(
     (kind) => `| ${kind}${NEEDS_A_LOOK.has(kind) ? " ⚠️" : ""} | ${counts[kind]} |`,
   );
-  const look = changes.filter(({ path, kind }) => NEEDS_A_LOOK.has(kind) && !heldBack.has(path));
-  const held = changes.filter(({ path, kind }) => heldBack.has(path) && !UNCHANGED.has(kind));
+  const look = needsALook(changes);
+  const held = changes.filter(({ held, kind }) => held && !UNCHANGED.has(kind));
   return [
     `### Template ${base.slice(0, 12)} → ${theirs.slice(0, 12)}`,
     "",
@@ -90,22 +93,18 @@ export async function run(env, { cwd = process.cwd(), write, client: makeClient 
     const replacementsFile = runner.input("replacements-file");
     const replacements = readReplacements(replacementsFile && join(cwd, replacementsFile));
     const hold = pathspecs(runner.input("hold"));
-    const heldBack = new Set([ours, theirs, base].flatMap((rev) => git.matching(rev, hold)));
 
-    const changes = plan(git, { ours, base, theirs, ignore, replacements, held });
+    const changes = plan(git, { ours, base, theirs, ignore, replacements, held, hold });
     for (const { path, kind } of changes) {
       if (!UNCHANGED.has(kind) || NEEDS_A_LOOK.has(kind)) runner.info(`${kind}: ${path}`);
     }
-    const summary = summarize(changes, { base, theirs, source, heldBack });
-    const conflicts = changes.filter(({ path, kind }) => kind === CONFLICT && !heldBack.has(path)).length;
+    const summary = summarize(changes, { base, theirs, source });
+    const conflicts = needsALook(changes).filter(({ kind }) => kind === CONFLICT).length;
     runner.info(summary);
     runner.summary(summary);
     runner.output("changes", JSON.stringify(changes.map(({ path, kind }) => ({ path, kind }))));
     runner.output("conflicts", String(conflicts));
-    runner.output(
-      "needs-a-look",
-      String(changes.filter(({ path, kind }) => NEEDS_A_LOOK.has(kind) && !heldBack.has(path)).length),
-    );
+    runner.output("needs-a-look", String(needsALook(changes).length));
     runner.output("template-commit", theirs);
     runner.output("base", base);
     runner.output("base-source", source);
@@ -118,7 +117,6 @@ export async function run(env, { cwd = process.cwd(), write, client: makeClient 
       ours,
       theirs,
       changes,
-      heldBack,
       recordFile,
       record: nextRecord(theirs, hold, { base, held }),
       title,

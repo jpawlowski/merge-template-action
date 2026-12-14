@@ -8,15 +8,9 @@ import { GITLINK } from "./git.js";
 import { UNCHANGED } from "./merge.js";
 
 export const TRAILER = "Template-Commit";
-export const BOT = { name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com" };
+const BOT = { name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com" };
 const BRANCH_REF = "refs/merge-template/branch";
 const marker = (what, commit) => `<!-- merge-template-action ${what}=${commit} -->`;
-
-/** The record after this merge. Paths held back keep the base they were last merged against. */
-export function nextRecord(theirs, hold, { base, held }) {
-  const next = Object.fromEntries(hold.map((spec) => [spec, held[spec] ?? base]));
-  return Object.keys(next).length ? { commit: theirs, held: next } : { commit: theirs };
-}
 
 /** The template commit a commit of the action merged, or null for anyone else's commit. */
 export function mergedTemplate(message) {
@@ -24,11 +18,11 @@ export function mergedTemplate(message) {
 }
 
 /**
- * The commit that applies the changes and the record on ours, or null where no file changes. Paths in heldBack and
+ * The commit that applies the changes and the record on ours, or null where no file changes. Held changes and
  * changes that leave a file as it is are not applied.
  */
-export function buildCommit(git, { ours, theirs, changes, heldBack, recordFile, record, title }) {
-  const applied = changes.filter(({ path, kind }) => !UNCHANGED.has(kind) && !heldBack.has(path));
+export function buildCommit(git, { ours, theirs, changes, recordFile, record, title }) {
+  const applied = changes.filter(({ held, kind }) => !UNCHANGED.has(kind) && !held);
   if (applied.length === 0) return null;
   const entries = applied.map(({ path, result }) =>
     result

@@ -1,8 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createGit } from "../src/git.js";
 import {
@@ -19,6 +15,7 @@ import {
   STAY_DELETED_CHANGED,
   UPDATE,
 } from "../src/merge.js";
+import { commit, repository } from "./repo.js";
 
 const file = (text, mode = "100644") => ({ mode, data: Buffer.from(text) });
 const merge = { mergeFile: createGit(process.cwd()).mergeFile, labels: ["ours", "base", "theirs"] };
@@ -106,17 +103,10 @@ test("the renderer replaces longer names first and leaves verbatim paths alone",
   assert.equal(render("gone.md", null), null);
 });
 
-test("pathspecs match the way git reset matches them, wildcards and magic included", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "merge-template-spec-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const run = (...args) => execFileSync("git", args, { cwd: dir });
-  run("init", "--quiet");
-  for (const path of ["tests/a.py", "script/tests/b.py", ".github/workflows/ci.yml", "docs/x/LICENSE", "README.md"]) {
-    mkdirSync(join(dir, dirname(path)), { recursive: true });
-    writeFileSync(join(dir, path), path);
-  }
-  run("add", ".");
-  run("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "files");
+test("pathspecs match the way git reset matches them, wildcards and magic included", () => {
+  const dir = repository("spec");
+  const paths = ["tests/a.py", "script/tests/b.py", ".github/workflows/ci.yml", "docs/x/LICENSE", "README.md"];
+  commit(dir, Object.fromEntries(paths.map((path) => [path, path])));
   const matching = (...specs) => createGit(dir).matching("HEAD", specs).sort();
   assert.deepEqual(matching("tests/"), ["tests/a.py"]);
   assert.deepEqual(matching(".github/workflows/*.yml"), [".github/workflows/ci.yml"]);

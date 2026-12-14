@@ -25,6 +25,14 @@ export function createGit(cwd) {
   }
   const text = (args, options) => run(args, options).stdout.toString();
   const zeroSeparated = (output) => output.split("\0").filter(Boolean);
+  const withTempDir = (fn) => {
+    const folder = mkdtempSync(join(tmpdir(), "merge-template-"));
+    try {
+      return fn(folder);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
 
   return {
     /** Fetch one branch of url into ref, with its whole history, and return the commit it points at. */
@@ -37,11 +45,6 @@ export function createGit(cwd) {
     commit(rev) {
       const result = run(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { allow: [0, 1] });
       return result.status === 0 ? result.stdout.toString().trim() : null;
-    },
-
-    /** Whether ancestor is in the history of rev, rev itself included. */
-    isAncestor(ancestor, rev) {
-      return run(["merge-base", "--is-ancestor", ancestor, rev], { allow: [0, 1] }).status === 0;
     },
 
     /** The files of a commit: path → { mode, oid }. Submodules count as files with the gitlink mode. */
@@ -97,8 +100,7 @@ export function createGit(cwd) {
      * entries is [{ path, mode, oid }], with oid null to remove the path.
      */
     buildTree(parent, entries) {
-      const folder = mkdtempSync(join(tmpdir(), "merge-template-"));
-      try {
+      return withTempDir((folder) => {
         const env = { GIT_INDEX_FILE: join(folder, "index") };
         run(["read-tree", parent], { env });
         const lines = entries.map(({ path, mode, oid }) =>
@@ -106,9 +108,7 @@ export function createGit(cwd) {
         );
         run(["update-index", "-z", "--index-info"], { env, input: lines.join("") });
         return text(["write-tree"], { env }).trim();
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
+      });
     },
 
     /** A commit of tree on parent, by identity { name, email }; returns its id. */
@@ -160,9 +160,20 @@ export function createGit(cwd) {
       );
     },
 
-    /** The content of a blob. */
-    blob(oid) {
-      return run(["cat-file", "blob", oid]).stdout;
+    /** The contents of many blobs, read by one git process: oid → Buffer. */
+    blobs(oids) {
+      const unique = [...new Set(oids)];
+      const contents = new Map();
+      if (unique.length === 0) return contents;
+      const out = run(["cat-file", "--batch"], { input: unique.map((oid) => `${oid}\n`).join("") }).stdout;
+      for (let at = 0; at < out.length; ) {
+        const end = out.indexOf(10, at);
+        const [oid, type, size] = out.subarray(at, end).toString().split(" ");
+        if (type !== "blob") throw new Error(`git cat-file: ${oid} is ${type ?? "missing"}`);
+        contents.set(oid, out.subarray(end + 1, end + 1 + Number(size)));
+        at = end + 1 + Number(size) + 1;
+      }
+      return contents;
     },
 
     /**
@@ -171,41 +182,27 @@ export function createGit(cwd) {
      */
     matching(rev, pathspecs) {
       if (pathspecs.length === 0) return [];
-      const folder = mkdtempSync(join(tmpdir(), "merge-template-"));
-      try {
+      return withTempDir((folder) => {
         const env = { GIT_INDEX_FILE: join(folder, "index") };
         run(["read-tree", rev], { env });
         return zeroSeparated(text(["ls-files", "-z", "--cached", "--full-name", "--", ...pathspecs], { env }));
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
+      });
     },
 
     /** Merge three texts; returns the result and whether it holds conflict markers. */
     mergeFile(ours, base, theirs, labels) {
-      const folder = mkdtempSync(join(tmpdir(), "merge-template-"));
-      try {
+      return withTempDir((folder) => {
         const files = [ours, base, theirs].map((content, i) => {
           const file = join(folder, String(i));
           writeFileSync(file, content);
           return file;
         });
-        const result = spawnSync(
-          "git",
-          ["merge-file", "-p", "--diff3", ...labels.flatMap((l) => ["-L", l]), ...files],
-          {
-            maxBuffer: 1024 * 1024 * 1024,
-          },
-        );
-        if (result.error) throw result.error;
         // The exit code is the number of conflicts, up to 127; above that git failed.
-        if (result.status === null || result.status > 127) {
-          throw new Error(`git merge-file failed: ${result.stderr.toString().trim()}`);
-        }
+        const result = run(["merge-file", "-p", "--diff3", ...labels.flatMap((l) => ["-L", l]), ...files], {
+          allow: Array.from({ length: 128 }, (_, i) => i),
+        });
         return { data: result.stdout, conflicted: result.status > 0 };
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
+      });
     },
   };
 }
